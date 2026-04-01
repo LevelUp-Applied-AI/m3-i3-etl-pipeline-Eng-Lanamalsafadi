@@ -10,6 +10,7 @@ import os
 
 def extract(engine):
     """Extract all source tables from PostgreSQL into DataFrames.
+       
 
     Args:
         engine: SQLAlchemy engine connected to the amman_market database
@@ -18,6 +19,23 @@ def extract(engine):
         dict: {"customers": df, "products": df, "orders": df, "order_items": df}
     """
     # TODO: Implement extraction
+
+    print("Extracting Data")
+    customers = pd.read_sql("SELECT * FROM customers", engine)
+    products = pd.read_sql("SELECT * FROM products", engine)
+    orders = pd.read_sql("SELECT * FROM orders", engine)
+    order_items = pd.read_sql("SELECT * FROM order_items", engine)
+      
+    print(f"customers: {len(customers)}")
+    print(f"products: {len(products)}")
+    print(f"orders: {len(orders)}")
+    print(f"order_items: {len(order_items)}")
+
+    return {
+        "customers": customers,
+        "products": products,
+        "orders": orders,
+        "order_items": order_items}
     pass
 
 
@@ -41,6 +59,58 @@ def transform(data_dict):
             total_revenue, avg_order_value, top_category
     """
     # TODO: Implement transformation
+  
+    print("Transforming Data")
+
+    customers = data_dict["customers"]
+    products = data_dict["products"]
+    orders = data_dict["orders"]
+    order_items = data_dict["order_items"]
+
+    # filter
+    orders = orders[orders["status"] != "cancelled"]
+    order_items = order_items[order_items["quantity"] <= 100]
+
+    # joins
+    df = orders.merge(order_items, on="order_id") \
+               .merge(products, on="product_id") \
+               .merge(customers, on="customer_id")
+
+    # line total
+    df["line_total"] = df["quantity"] * df["unit_price"]
+
+    # aggregations
+    total_orders = df.groupby("customer_id")["order_id"].nunique()
+    total_revenue = df.groupby("customer_id")["line_total"].sum()
+    avg_order_value = total_revenue / total_orders
+
+    # top category
+    cat_rev = df.groupby(["customer_id", "category"])["line_total"].sum().reset_index()
+    top_category = cat_rev.sort_values(
+        ["customer_id", "line_total"], ascending=[True, False]
+    ).drop_duplicates("customer_id")
+
+    # final df
+    result = customers[["customer_id", "name", "city"]].copy()
+
+    result = result.merge(total_orders, on="customer_id")
+    result = result.merge(total_revenue, on="customer_id")
+    result = result.merge(avg_order_value, on="customer_id")
+    result = result.merge(top_category[["customer_id", "category"]], on="customer_id")
+
+    result.columns = [
+        "customer_id",
+        "customer_name",
+        "city",
+        "total_orders",
+        "total_revenue",
+        "avg_order_value",
+        "top_category"
+    ]
+
+    print(f"Transformed rows: {len(result)}")
+
+    return result
     pass
 
 
@@ -63,6 +133,25 @@ def validate(df):
         ValueError: if any critical check fails
     """
     # TODO: Implement validation
+    
+    print("Validating Data")
+
+    checks = {}
+
+    checks["no_null_ids"] = df["customer_id"].notnull().all()
+    checks["no_null_names"] = df["customer_name"].notnull().all()
+    checks["revenue_positive"] = (df["total_revenue"] > 0).all()
+    checks["no_duplicates"] = not df["customer_id"].duplicated().any()
+    checks["orders_positive"] = (df["total_orders"] > 0).all()
+
+    for k, v in checks.items():
+        print(f"{k}: {'PASS' if v else 'FAIL'}")
+
+    if not all(checks.values()):
+        raise ValueError("❌ Validation failed")
+
+    return checks
+
     pass
 
 
